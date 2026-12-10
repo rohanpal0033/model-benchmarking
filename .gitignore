@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/.venv/
+.venv/
+env/
+venv/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Storage and logs
+backend/storage/
+backend/reports/
+backend/test_output/
+test_output/
+gpu_benchmark_results/
+*.log
+*.db
+*.sqlite*
+
+# Large model weights, video clips, and archives (share separately or via Git LFS)
+*.pth
+*.pt
+*.zip
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# Environment files with sensitive credentials (templates are kept)
+backend/.env

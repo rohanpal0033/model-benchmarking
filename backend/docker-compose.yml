@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16
+    container_name: benchmarking-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: benchmarking
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: benchmark
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benchmark -d benchmarking"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    container_name: benchmarking-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://benchmark:benchmark@db:5432/benchmarking
+      STORAGE_DIR: /app/storage
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./storage:/app/storage
+      - ./reports:/app/reports
+
+volumes:
+  postgres_data:

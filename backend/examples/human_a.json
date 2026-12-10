@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "item_id": "frame_001",
+      "annotations": [
+        {
+          "label": "ball",
+          "bbox": [
+            100,
+            100,
+            30,
+            30
+          ]
+        }
+      ]
+    },
+    {
+      "item_id": "frame_002",
+      "annotations": [
+        {
+          "label": "ball",
+          "bbox": [
+            200,
+            120,
+            28,
+            28
+          ]
+        }
+      ]
+    }
+  ]
+}

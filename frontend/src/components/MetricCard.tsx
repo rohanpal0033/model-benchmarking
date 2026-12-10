@@ -1,0 +1,1 @@
+export default function MetricCard({label,value,helper}:{label:string;value:string|number;helper?:string}){return <div className="metric"><small>{label}</small><strong>{value}</strong><span>{helper}</span></div>}

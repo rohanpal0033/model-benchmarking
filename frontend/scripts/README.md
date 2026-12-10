@@ -1,0 +1,1 @@
+Reserved for future frontend automation/smoke-test scripts. The production build and unit test are run with npm scripts.

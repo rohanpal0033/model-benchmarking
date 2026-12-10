@@ -1,0 +1,9 @@
+export type User={id:number;name:string;email:string;is_active:boolean};
+export type Pipeline="human_vs_human"|"model_vs_human"|"model_vs_model";
+export type Project={id:number;name:string;description:string|null;pipeline_type:string;status:string};
+export type AnnotationFile={id:number;file_name:string;source_type:"human"|"model";normalized_count:number;upload_status:string;annotator_id?:number|null;model_id?:number|null;created_at?:string};
+export type Participant={id:number;name:string;role?:string|null;experience_level?:string|null;version?:string|null;framework?:string|null;description?:string|null;latest_rank?:number|null;latest_inference_time?:number|null;latest_benchmark_date?:string|null;checkpoint_size_mb?:number|null;has_checkpoint?:boolean};
+export type Dataset={id:number;name:string;total_items:number;metadata_json:any};
+export type TaskParticipant={participant_type:"human"|"model";participant_id:number;display_name:string};
+export type Task={id:number;project_id:number;name:string;pipeline_type:Pipeline;dataset_id:number|null;iou_threshold:number;status:string;config_json:any;summary_json:any;error_message:string|null;created_at:string;started_at:string|null;completed_at:string|null;participants:TaskParticipant[]};
+export type Comparison={id:number;comparison_type:string;status:string;summary_json:Record<string,any>|null;error_message:string|null};

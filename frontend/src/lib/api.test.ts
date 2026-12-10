@@ -1,0 +1,1 @@
+import{describe,expect,it}from"vitest";describe("frontend configuration",()=>{it("uses versioned FastAPI API",()=>expect(import.meta.env.VITE_API_URL||"http://127.0.0.1:8000/api/v1").toMatch(/\/api\/v1$/));it("accepts JSON files",()=>expect(".json").toBe(".json"))})

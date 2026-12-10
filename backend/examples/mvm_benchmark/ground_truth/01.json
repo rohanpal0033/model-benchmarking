@@ -1,0 +1,9 @@
+{
+  "source_id": "01",
+  "release_frame": 120,
+  "pitching_frame": 147,
+  "impact_frame": 166,
+  "ball_detections": [
+    {"frame": 140, "cx": 640, "cy": 310}
+  ]
+}
