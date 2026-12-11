@@ -39,6 +39,8 @@ export default function ProjectDetail() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
+  const modelsParam = searchParams.get("models") || "";
+
   useEffect(() => {
     Promise.all([api.project(pid), api.datasets(pid), api.annotators(pid), api.models(pid), api.tasks(pid)])
       .then(([p, d, h, m, t]) => {
@@ -47,9 +49,8 @@ export default function ProjectDetail() {
         setHumans(h);
         setModels(m);
         setTasks(t);
-        const pres = searchParams.get("models");
-        if (pres && type === "model_vs_model") {
-          const sids = pres.split(",").map(Number).filter(Boolean);
+        if (modelsParam && type === "model_vs_model") {
+          const sids = modelsParam.split(",").map(Number).filter(Boolean);
           const ini = sids.map(sid => {
             const found = m.find(x => x.id === sid);
             return { key: uid(), existingId: sid, name: found?.name || "", file: null };
@@ -58,7 +59,7 @@ export default function ProjectDetail() {
         }
       })
       .catch(e => setMsg(e.message));
-  }, [pid, searchParams, type]);
+  }, [pid, modelsParam, type]);
 
   const choose = (t: Pipeline) => {
     setType(t);

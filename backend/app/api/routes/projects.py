@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_owned_project
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.project import Project
 from app.models.user import User
@@ -22,7 +23,7 @@ def delete_project(project_id:int,user:User=Depends(get_current_user),db:Session
     p=get_owned_project(project_id,user,db)
     db.delete(p)
     db.commit()
-    storage_dir = Path("storage") / str(project_id)
+    storage_dir = Path(settings.storage_dir) / str(project_id)
     if storage_dir.exists():
         shutil.rmtree(storage_dir, ignore_errors=True)
     return None
