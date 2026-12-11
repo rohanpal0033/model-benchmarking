@@ -142,30 +142,31 @@ async def upload_benchmark_dataset(
         raise HTTPException(400, "Benchmark clips must be uploaded as a ZIP")
     if clip_limit is not None and clip_limit < 1:
         clip_limit = None
-    data = await file.read()
-    # Size limit removed: accept uncapped benchmark uploads
-    pass
     base = Path(settings.storage_dir) / str(project_id) / "benchmark_datasets" / uuid4().hex
     base.mkdir(parents=True)
     archive = base / "benchmark_clips.zip"
-    archive.write_bytes(data)
     root = base / "clips"
     reference = base / "reference"
     root.mkdir(); reference.mkdir()
     try:
+        with archive.open("wb") as out_file:
+            shutil.copyfileobj(file.file, out_file, length=4 * 1024 * 1024)
         with ZipFile(archive) as z:
             _safe_extract_zip(z, root)
+        archive.unlink(missing_ok=True)
         _save_ground_truth(ground_truth_files or [], reference)
         rows, total = make_manifest(root, reference, clip_limit)
     except (BadZipFile, ValueError) as e:
         shutil.rmtree(base, ignore_errors=True)
         raise HTTPException(422, str(e))
+    except OSError as e:
+        shutil.rmtree(base, ignore_errors=True)
+        raise HTTPException(507, f"Storage write failed (check free disk space): {e}")
     meta = {
         "kind": "mvm_benchmark",
         "package_root": str(base),
         "clips_root": str(root),
         "reference_root": str(reference),
-        "archive": str(archive),
         "total_clips": total,
         "evaluated_clips": len(rows),
         "clip_limit": clip_limit or len(rows),
