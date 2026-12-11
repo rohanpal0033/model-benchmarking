@@ -92,9 +92,14 @@ docker compose down
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d   # NVIDIA GPU
 docker compose up -d                                                 # Mac / CPU
 
-# Pull new updates from GitHub and rebuild
+# Pull new updates from GitHub and rebuild (keeps database & uploaded files intact)
+# Standard Windows / Mac laptop:
 git pull origin main
-docker compose up --build -d                                         # add -f docker-compose.gpu.yml for NVIDIA GPU
+docker compose up --build -d
+
+# NVIDIA GPU laptop:
+git pull origin main
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build -d
 ```
 
 See [DOCKER_GUIDE.md](DOCKER_GUIDE.md) and [TECH_LEAD_CHECKLIST.md](TECH_LEAD_CHECKLIST.md) for additional reference.
