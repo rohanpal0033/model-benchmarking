@@ -36,7 +36,7 @@ def event(o, e):
     return None
 
 
-def points(o):
+def points(o, fallback_resolution=None):
     """Normalize model predictions and human GT into one internal schema.
 
     Model predictions use pixel coordinates:
@@ -95,7 +95,7 @@ def points(o):
     # Human Ground Truth schema
     # -----------------------------
     annotations = o.get("annotations", [])
-    resolution = o.get("resolution")
+    resolution = o.get("resolution") or fallback_resolution
 
     if not isinstance(annotations, list):
         return out
@@ -109,15 +109,14 @@ def points(o):
         except (TypeError, ValueError, OverflowError):
             width = height = None
 
-    if width is None or height is None:
-        return out
-
     for d in annotations:
         if not isinstance(d, dict):
             continue
 
-        # Only annotations explicitly marked as the ball.
+        # Only annotations explicitly marked as the ball (or legacy label=='ball').
         ball_flag = d.get("Ball", d.get("ball"))
+        if ball_flag is None and str(d.get("label", "")).strip().lower() == "ball":
+            ball_flag = 1
 
         if ball_flag not in (1, True, "1", "true", "True"):
             continue
@@ -126,26 +125,35 @@ def points(o):
             frame = d.get("Frame", d.get("frame"))
             x = d.get("x")
             y = d.get("y")
-
-            if frame is None or x is None or y is None:
+            box = d.get("bbox", d.get("box"))
+            if (x is None or y is None) and isinstance(box, list) and len(box) == 4:
+                bx, by, bw, bh = map(float, box)
+                cx, cy = bx + bw / 2, by + bh / 2
+            elif frame is not None and x is not None and y is not None:
+                x = float(x)
+                y = float(y)
+                if x < 0 or y < 0:
+                    continue
+                if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0:
+                    w_px, h_px = (width, height) if (width and height) else (1920.0, 1080.0)
+                    cx, cy = x * w_px, y * h_px
+                else:
+                    cx, cy = x, y
+            else:
                 continue
 
+            if frame is None:
+                continue
             frame = int(round(float(frame)))
-            x = float(x)
-            y = float(y)
-
-            # Normalized GT -> pixel coordinates.
-            cx = x * width
-            cy = y * height
 
             if cx < 0 or cy < 0:
                 continue
 
             out.append({
                 "frame": frame,
-                "cx": cx,
-                "cy": cy,
-                "bbox": None,
+                "cx": float(cx),
+                "cy": float(cy),
+                "bbox": box if isinstance(box, list) and len(box) == 4 else None,
             })
 
         except (TypeError, ValueError, OverflowError):
@@ -220,6 +228,78 @@ def iou(a, b):
     return inter / union if union else 0
 
 
+def ball_placement_stats(pred, ref, tol=20.0, center_px=5.0, edge_px=15.0, source_id=""):
+    """Classify each annotated/predicted ball point as center, edge, outside, or missed."""
+    m = match(pred, ref, tol)
+    matched_p = {i for _, i, _ in m}
+    matched_r = {j for _, _, j in m}
+    center = edge = outside = 0
+    mistakes = []
+
+    for d, pi, rj in m:
+        p, r = pred[pi], ref[rj]
+        # If reference provides a bbox, scale center/edge thresholds to ball radius.
+        c_th, e_th = center_px, edge_px
+        if r.get("bbox") and len(r["bbox"]) == 4:
+            rad = max(float(r["bbox"][2]), float(r["bbox"][3])) / 2.0
+            if rad > 0:
+                c_th = max(2.0, 0.5 * rad)
+                e_th = max(c_th + 1.0, 1.15 * rad)
+        if d <= c_th:
+            center += 1
+        elif d <= e_th:
+            edge += 1
+            mistakes.append({
+                "source_id": source_id, "frame": r["frame"],
+                "gt_x": round(r["cx"], 1), "gt_y": round(r["cy"], 1),
+                "pred_x": round(p["cx"], 1), "pred_y": round(p["cy"], 1),
+                "error_px": round(d, 2), "placement": "edge",
+            })
+        else:
+            outside += 1
+            mistakes.append({
+                "source_id": source_id, "frame": r["frame"],
+                "gt_x": round(r["cx"], 1), "gt_y": round(r["cy"], 1),
+                "pred_x": round(p["cx"], 1), "pred_y": round(p["cy"], 1),
+                "error_px": round(d, 2), "placement": "outside",
+            })
+
+    # Unmatched predictions (e.g. > tol away or wrong frame) are outside the ball.
+    ref_by_frame = {}
+    for j, r in enumerate(ref):
+        ref_by_frame.setdefault(r["frame"], []).append(r)
+    for pi, p in enumerate(pred):
+        if pi in matched_p:
+            continue
+        outside += 1
+        same_f = ref_by_frame.get(p["frame"], [])
+        if same_f:
+            nearest = min(same_f, key=lambda r: math.hypot(p["cx"] - r["cx"], p["cy"] - r["cy"]))
+            d = math.hypot(p["cx"] - nearest["cx"], p["cy"] - nearest["cy"])
+            mistakes.append({
+                "source_id": source_id, "frame": p["frame"],
+                "gt_x": round(nearest["cx"], 1), "gt_y": round(nearest["cy"], 1),
+                "pred_x": round(p["cx"], 1), "pred_y": round(p["cy"], 1),
+                "error_px": round(d, 2), "placement": "outside",
+            })
+
+    missed = len(ref) - len(matched_r)
+    gt_total = len(ref)
+    return {
+        "gt_ball_frames": gt_total,
+        "pred_ball_frames": len(pred),
+        "center_count": center,
+        "edge_count": edge,
+        "outside_count": outside,
+        "missed_count": missed,
+        "center_rate": (center / gt_total) if gt_total else None,
+        "edge_rate": (edge / gt_total) if gt_total else None,
+        "outside_rate": (outside / len(pred)) if pred else 0.0,
+        "within_ball_rate": ((center + edge) / gt_total) if gt_total else None,
+        "mistakes": mistakes,
+    }
+
+
 def ball(pred, ref, tol):
     m = match(pred, ref, tol)
     tp = len(m)
@@ -247,7 +327,7 @@ def events(pred, gt, e):
         total += 1
         if pv is None:
             miss += 1
-            rows.append({"source_id": s, "event": e, "ground_truth": gv, "model_frame": None, "delta_frames": None, "status": "model_missed"})
+            rows.append({"source_id": s, "event": e, "ground_truth": gv, "model_frame": None, "delta_frames": None, "signed_delta": None, "status": "model_missed"})
         else:
             d = abs(pv - gv)
             diff.append(d)
@@ -255,7 +335,7 @@ def events(pred, gt, e):
             a1 += d <= 1
             a2 += d <= 2
             a5 += d <= 5
-            rows.append({"source_id": s, "event": e, "ground_truth": gv, "model_frame": pv, "delta_frames": d, "status": "exact" if d == 0 else "difference"})
+            rows.append({"source_id": s, "event": e, "ground_truth": gv, "model_frame": pv, "delta_frames": d, "signed_delta": pv - gv, "status": "exact" if d == 0 else "difference"})
     return {
         "ground_truth_events": total, "missing_events": miss,
         "exact_frame_agreement": ex / total if total else None,
@@ -298,10 +378,18 @@ def evaluate(name, pdir, manifest, tol, progress: ProgressCallback | None = None
     pred = pred_by_sid
 
     br = []
+    placement_rows = []
+    ball_mistakes = []
     total = len(manifest)
     for idx, r in enumerate(manifest, 1):
         s = r["source_id"]
-        br.append(ball(points(pred.get(s, {})), points(gt.get(s, {})), tol))
+        gt_obj = gt.get(s, {})
+        pred_pts = points(pred.get(s, {}), fallback_resolution=gt_obj.get("resolution"))
+        gt_pts = points(gt_obj)
+        br.append(ball(pred_pts, gt_pts, tol))
+        pl = ball_placement_stats(pred_pts, gt_pts, tol, source_id=s)
+        placement_rows.append(pl)
+        ball_mistakes.extend(pl["mistakes"])
         if progress:
             progress({"phase": "evaluating", "evaluation_clip": idx, "evaluation_total": total, "latest": f"Evaluating {s} ({idx}/{total})"})
         sys.stdout.write(f"\r[Evaluate {name}] {idx}/{total} [{int(idx/total*30)*'='}{(30-int(idx/total*30))*' '}]")
@@ -309,18 +397,41 @@ def evaluate(name, pdir, manifest, tol, progress: ProgressCallback | None = None
     sys.stdout.write("\n")
 
     avg = lambda k: statistics.mean([x[k] for x in br if x.get(k) is not None]) if any(x.get(k) is not None for x in br) else None
+    sum_pl = lambda k: sum(x[k] for x in placement_rows)
+    gt_ball_total = sum_pl("gt_ball_frames")
+    pred_ball_total = sum_pl("pred_ball_frames")
+    c_cnt, e_cnt, o_cnt, m_cnt = sum_pl("center_count"), sum_pl("edge_count"), sum_pl("outside_count"), sum_pl("missed_count")
     ev = {e: events(pred, gt, e) for e in EVENTS}
     parts = [avg(k) for k in ("precision", "recall", "f1")]
     parts.extend(ev[e]["within_2_frames"] for e in EVENTS if ev[e]["within_2_frames"] is not None)
     available = [x for x in parts if x is not None]
     score = statistics.mean(available) if available else 0
     ds = [d for e in EVENTS for d in ev[e]["disagreements"]]
+    ball_mistakes.sort(key=lambda m: (0 if m["placement"] == "outside" else 1, -m["error_px"]))
     return {
         "model": name,
         "ball_detection": {
             "precision": avg("precision"), "recall": avg("recall"), "f1": avg("f1"),
             "mean_center_error_px": avg("mean_center_error_px"),
+            "center_rate": (c_cnt / gt_ball_total) if gt_ball_total else None,
+            "edge_rate": (e_cnt / gt_ball_total) if gt_ball_total else None,
+            "outside_rate": (o_cnt / pred_ball_total) if pred_ball_total else 0.0,
+            "within_ball_rate": ((c_cnt + e_cnt) / gt_ball_total) if gt_ball_total else None,
         },
+        "ball_placement": {
+            "center_px_threshold": 5.0,
+            "edge_px_threshold": 15.0,
+            "gt_ball_frames": gt_ball_total,
+            "pred_ball_frames": pred_ball_total,
+            "center_count": c_cnt,
+            "edge_count": e_cnt,
+            "outside_count": o_cnt,
+            "missed_count": m_cnt,
+            "center_rate": (c_cnt / gt_ball_total) if gt_ball_total else None,
+            "edge_rate": (e_cnt / gt_ball_total) if gt_ball_total else None,
+            "outside_rate": (o_cnt / pred_ball_total) if pred_ball_total else 0.0,
+        },
+        "ball_mistakes": ball_mistakes[:150],
         "events": ev,
         "overall_score": score,
         "ranking_components": {
@@ -384,7 +495,7 @@ def _write_state(path: Path, state: dict):
     path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
-def run_benchmark(task_id, model_paths, dmeta, out_root, point_tolerance=20, device="cpu"):
+def run_benchmark(task_id, model_paths, dmeta, out_root, point_tolerance=20, device="cpu", report_kind="model_vs_model_benchmark"):
     package_root = Path(dmeta["package_root"]).resolve()
     clips_root = Path(dmeta.get("clips_root", package_root / "clips")).resolve()
     manifest = [{**r, "package_root": str(package_root)} for r in dmeta["manifest"]]
@@ -467,7 +578,7 @@ def run_benchmark(task_id, model_paths, dmeta, out_root, point_tolerance=20, dev
     best = ranked[0] if ranked else {}
     _write_state(run_state, {"status": "completed", "phase": "ranking_complete", "total_models": len(model_paths), "completed_models": len(results), "current_model": None, "models": [{"name": x["model"], "status": "completed"} for x in ranked], "latest": "Evaluation and ranking complete."})
     return {
-        "report_kind": "model_vs_model_benchmark",
+        "report_kind": report_kind,
         "model_count": len(ranked),
         "benchmark": {
             "evaluated_clips": len(manifest), "total_clips": dmeta.get("total_clips", len(manifest)),

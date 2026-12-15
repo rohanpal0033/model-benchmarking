@@ -39,8 +39,8 @@ def upload_annotation(
         m = db.get(ModelRegistry, model_id)
         if not m or m.project_id != project_id: raise HTTPException(status_code=400, detail="Model does not belong to this project")
 
-    if source_type not in {"human", "model"}:
-        raise HTTPException(status_code=400, detail="source_type must be human or model")
+    if source_type not in {"human", "model", "ground_truth"}:
+        raise HTTPException(status_code=400, detail="source_type must be human, model, or ground_truth")
     if source_type == "human" and not annotator_id:
         raise HTTPException(status_code=400, detail="Select an annotator before uploading human JSON files")
     if source_type == "model" and not model_id:
@@ -113,59 +113,80 @@ async def upload_annotations_batch(
     if source_type == "human":
         a = db.get(Annotator, annotator_id)
         if not a or a.project_id != project_id: raise HTTPException(status_code=400, detail="Annotator does not belong to this project")
-    else:
+    elif source_type == "model":
         m = db.get(ModelRegistry, model_id)
         if not m or m.project_id != project_id: raise HTTPException(status_code=400, detail="Model does not belong to this project")
-    if source_type not in {"human", "model"}:
-        raise HTTPException(status_code=400, detail="source_type must be human or model")
+    if source_type not in {"human", "model", "ground_truth"}:
+        raise HTTPException(status_code=400, detail="source_type must be human, model, or ground_truth")
     if source_type == "human" and not annotator_id:
         raise HTTPException(status_code=400, detail="Select an annotator before uploading human JSON files")
     if source_type == "model" and not model_id:
         raise HTTPException(status_code=400, detail="Select a model before uploading model JSON files")
     if not files:
-        raise HTTPException(status_code=400, detail="At least one JSON file is required")
+        raise HTTPException(status_code=400, detail="At least one JSON or ZIP file is required")
 
-    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    import io
+    from zipfile import ZipFile, BadZipFile
+
     project_dir = Path(settings.storage_dir) / str(project_id) / "annotations"
     project_dir.mkdir(parents=True, exist_ok=True)
     created = []
     failed = []
 
+    def _store_single_json(fname: str, raw_bytes: bytes):
+        target = project_dir / f"{uuid4().hex}_{Path(fname).name}"
+        target.write_bytes(raw_bytes)
+        try:
+            normalized = load_and_normalize(target)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        annotation = AnnotationFile(
+            project_id=project_id,
+            dataset_id=dataset_id,
+            annotator_id=annotator_id if source_type == "human" else None,
+            model_id=model_id if source_type == "model" else None,
+            file_name=Path(fname).name,
+            file_path=str(target),
+            source_type=source_type,
+            file_size=len(raw_bytes),
+            normalized_count=len(normalized),
+            upload_status="validated",
+        )
+        db.add(annotation)
+        db.flush()
+        created.append({
+            "id": annotation.id,
+            "file_name": annotation.file_name,
+            "source_type": annotation.source_type,
+            "normalized_count": annotation.normalized_count,
+            "status": annotation.upload_status,
+        })
+
     for file in files:
         try:
-            if not file.filename or not file.filename.lower().endswith(".json"):
-                raise ValueError("Only JSON files are supported")
+            name = (file.filename or "").lower()
             data = await file.read()
-            # Uncapped upload size
-            pass
-            target = project_dir / f"{uuid4().hex}_{Path(file.filename).name}"
-            target.write_bytes(data)
-            try:
-                normalized = load_and_normalize(target)
-            except Exception:
-                target.unlink(missing_ok=True)
-                raise
-            annotation = AnnotationFile(
-                project_id=project_id,
-                dataset_id=dataset_id,
-                annotator_id=annotator_id,
-                model_id=model_id,
-                file_name=file.filename,
-                file_path=str(target),
-                source_type=source_type,
-                file_size=len(data),
-                normalized_count=len(normalized),
-                upload_status="validated",
-            )
-            db.add(annotation)
-            db.flush()
-            created.append({
-                "id": annotation.id,
-                "file_name": annotation.file_name,
-                "source_type": annotation.source_type,
-                "normalized_count": annotation.normalized_count,
-                "status": annotation.upload_status,
-            })
+            if name.endswith(".zip"):
+                try:
+                    with ZipFile(io.BytesIO(data)) as z:
+                        json_entries = [
+                            info for info in z.infolist()
+                            if not info.is_dir()
+                            and info.filename.lower().endswith(".json")
+                            and not Path(info.filename).name.startswith(".")
+                            and "__MACOSX" not in info.filename
+                        ]
+                        if not json_entries:
+                            raise ValueError(f"ZIP {file.filename} contains no JSON files")
+                        for info in json_entries:
+                            _store_single_json(Path(info.filename).name, z.read(info))
+                except BadZipFile as exc:
+                    raise ValueError(f"Invalid ZIP archive: {file.filename}") from exc
+            elif name.endswith(".json"):
+                _store_single_json(file.filename, data)
+            else:
+                raise ValueError("Only JSON or ZIP files are supported")
         except Exception as exc:
             failed.append({"file_name": file.filename or "unknown", "error": str(exc)[:500]})
 

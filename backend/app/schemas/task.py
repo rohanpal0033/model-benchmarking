@@ -14,7 +14,7 @@ class TaskCreate(BaseModel):
     pipeline_type: Pipeline
     dataset_id: int | None = None
     iou_threshold: float = Field(default=0.5, ge=0, le=1)
-    participants: list[TaskParticipantIn] = Field(min_length=2)
+    participants: list[TaskParticipantIn] = Field(min_length=1)
 
 class TaskResponse(BaseModel):
     id: int

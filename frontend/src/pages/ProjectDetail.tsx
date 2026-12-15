@@ -29,7 +29,8 @@ export default function ProjectDetail() {
   const [newDataset, setNewDataset] = useState("");
   const [iou, setIou] = useState(0.5);
   const [rows, setRows] = useState<Row[]>(initialRows("model_vs_model"));
-  const [cr, setCr] = useState<CR[]>(initialCR());
+  const [gtBatchFiles, setGtBatchFiles] = useState<File[]>([]);
+  const [cr, setCr] = useState<CR[]>(initialCR("model_vs_model"));
   const [zip, setZip] = useState<File | null>(null);
   const [groundTruthFiles, setGroundTruthFiles] = useState<File[]>([]);
   const [limit, setLimit] = useState<number | "">("");
@@ -64,11 +65,13 @@ export default function ProjectDetail() {
   const choose = (t: Pipeline) => {
     setType(t);
     setMsg("");
-    if (t === "model_vs_model") {
-      setCr(initialCR());
+    if (t === "model_vs_model" || t === "model_vs_human") {
+      setCr(initialCR(t));
       setDatasetChoice("new");
     } else {
       setRows(initialRows(t));
+      setGtBatchFiles([]);
+      setDatasetChoice("new");
     }
   };
 
@@ -97,8 +100,16 @@ export default function ProjectDetail() {
       } else {
         did = Number(datasetChoice);
       }
+      if (!gtBatchFiles.length && datasetChoice === "new") {
+        throw Error("Upload Ground Truth JSON file(s) or ZIP so we can rank which human annotated most accurately");
+      }
+      if (gtBatchFiles.length > 0) {
+        const gtRes = await api.uploadAnnotationsBatch(pid, gtBatchFiles, "ground_truth", did);
+        if (gtRes.failed_count) throw Error(`${gtRes.failed_count} Ground Truth file(s) failed: ${gtRes.failed[0]?.error || ""}`);
+      }
       const ps = [] as any[];
       for (const r of rows) {
+        if (!r.files.length) throw Error(`Upload JSON files for ${r.name || "each annotator"}`);
         const id = await participant(r);
         const n = r.name;
         const u = await api.uploadAnnotationsBatch(pid, r.files, r.kind, did, id);
@@ -129,7 +140,7 @@ export default function ProjectDetail() {
       let did: number;
       if (datasetChoice === "new") {
         if (!zip) throw Error("Upload the benchmark clips ZIP");
-        if (!groundTruthFiles.length) throw Error("Upload Ground Truth JSON files (or Ground Truth ZIP) before running the benchmark");
+        if (!groundTruthFiles.length) throw Error("Upload Human Ground Truth JSON files (or Ground Truth ZIP) before running the benchmark");
         const effectiveLimit = typeof limit === "number" && limit > 0 ? limit : undefined;
         const autoName = effectiveLimit ? `Frozen Benchmark — ${effectiveLimit} clips` : "Frozen Benchmark — All clips";
         const d = await api.uploadBenchmarkDataset(pid, zip, groundTruthFiles, benchName.trim() || autoName, effectiveLimit);
@@ -139,13 +150,18 @@ export default function ProjectDetail() {
         did = Number(datasetChoice);
         if (!did) throw Error("Select a Frozen Benchmark Dataset");
       }
-      if (cr.length < 2 || cr.some(x => !x.file && !(models.find(m => m.id === x.existingId)?.has_checkpoint))) {
-        throw Error("Add at least 2 models and provide a checkpoint for each");
+      const minModels = type === "model_vs_human" ? 1 : 2;
+      if (cr.length < minModels || cr.some(x => !x.file && !(models.find(m => m.id === x.existingId)?.has_checkpoint))) {
+        throw Error(
+          type === "model_vs_human"
+            ? "Select or upload a .pth checkpoint to run against Human Ground Truth"
+            : "Add at least 2 models and provide a checkpoint for each"
+        );
       }
       const ps: any[] = [], files: File[] = [], ids: number[] = [];
       for (const r of cr) {
         let id = r.existingId;
-        if (!id) {
+        if (!id || id < 0) {
           if (!r.name.trim()) throw Error("Enter a model name");
           const x = await api.createModel(pid, r.name.trim());
           id = x.id;
@@ -161,8 +177,8 @@ export default function ProjectDetail() {
         await api.uploadCheckpoints(pid, files, ids);
       }
       const t = await api.createTask(pid, {
-        name: taskName.trim() || `Model vs Model task ${tasks.length + 1}`,
-        pipeline_type: "model_vs_model",
+        name: taskName.trim() || `${labels[type]} task ${tasks.length + 1}`,
+        pipeline_type: type,
         dataset_id: did,
         iou_threshold: 0.5,
         participants: ps
@@ -178,7 +194,7 @@ export default function ProjectDetail() {
 
   if (!p) return <div className="page"><div className="loading">Loading project…</div></div>;
 
-  const is = type === "model_vs_model";
+  const isCheckpointMode = type === "model_vs_model" || type === "model_vs_human";
   const bds = ds.filter(x => x.metadata_json?.kind === "mvm_benchmark");
 
   return (
@@ -236,11 +252,11 @@ export default function ProjectDetail() {
       </section>
 
       {/* Step 2: Task Builder */}
-      {is ? (
+      {isCheckpointMode ? (
         <form onSubmit={mvm} className="clean-card task-builder-form">
           <div className="card-header">
-            <h2>2. Configure Benchmark Execution</h2>
-            <p>Every candidate model runs deterministically against the same frozen Ground Truth.</p>
+            <h2>{type === "model_vs_human" ? "2. Evaluate Model (.pth) vs Human Ground Truth" : "2. Configure Benchmark Execution"}</h2>
+            <p>{type === "model_vs_human" ? "Upload video clips + human-annotated Ground Truth JSON, then run your .pth model to see exact accuracy, ball center precision, and event mistakes." : "Every candidate model runs deterministically against the same frozen Ground Truth."}</p>
           </div>
 
           {/* Service Category & Quality Gate in one clean banner */}
@@ -378,8 +394,8 @@ export default function ProjectDetail() {
           <div className="candidate-section">
             <div className="section-title-row">
               <div>
-                <h3>Candidate Models to Compare</h3>
-                <p>Add 2 or more models. Each model will be evaluated against the exact same test clips.</p>
+                <h3>{type === "model_vs_human" ? "Model (.pth) to Evaluate Against Human GT" : "Candidate Models to Compare"}</h3>
+                <p>{type === "model_vs_human" ? "Upload or select your .pth checkpoint. It will run inference on the clips and compare against human Ground Truth." : "Add 2 or more models. Each model will be evaluated against the exact same test clips."}</p>
               </div>
               <button
                 type="button"
@@ -456,11 +472,11 @@ export default function ProjectDetail() {
           </div>
         </form>
       ) : (
-        /* Detection / Human builder */
+        /* Human vs Human Ground-Truth Accuracy builder */
         <form onSubmit={detection} className="clean-card task-builder-form">
           <div className="card-header">
-            <h2>2. Build Annotator Task</h2>
-            <p>Compare annotators or evaluate one model against a human baseline.</p>
+            <h2>2. Human vs Human Accuracy Check (Against Ground Truth)</h2>
+            <p>Upload your Ground Truth JSON(s) and the JSON annotations from 2 or 3+ human annotators on the same clips to see who annotated most accurately (Release, Pitching, Impact frames &amp; Ball Center vs Edge/Outside).</p>
           </div>
 
           <div className="form-grid-2">
@@ -470,7 +486,7 @@ export default function ProjectDetail() {
                 className="clean-input"
                 value={taskName}
                 onChange={e => setTaskName(e.target.value)}
-                placeholder={`e.g. Match 05 — ${labels[type]}`}
+                placeholder="e.g. Match 05 — 3 Annotators vs GT"
               />
             </div>
             <div>
@@ -481,7 +497,7 @@ export default function ProjectDetail() {
                 onChange={e => setDatasetChoice(e.target.value)}
               >
                 <option value="new">+ Create new dataset</option>
-                {ds.filter(d => d.metadata_json?.kind !== "mvm_benchmark").map(d => (
+                {ds.map(d => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>
@@ -495,10 +511,19 @@ export default function ProjectDetail() {
                 className="clean-input"
                 value={newDataset}
                 onChange={e => setNewDataset(e.target.value)}
-                placeholder="e.g. Match 05 — Annotations"
+                placeholder="e.g. Match 05 — Human Audit"
               />
             </div>
           )}
+
+          <div style={{ marginTop: "16px" }}>
+            <FileBatchPicker
+              title="1. Ground Truth JSON Reference (Required for Accuracy Ranking)"
+              onChange={(b: { files: File[] }) => setGtBatchFiles(b.files)}
+              disabled={busy}
+              hint="Upload the reference Ground Truth JSON file(s) or ZIP containing Release, Pitching, Impact frames and Ball coordinates."
+            />
+          </div>
 
           <div className="participant-list" style={{ marginTop: "20px" }}>
             {rows.map((r, i) => (
@@ -515,18 +540,13 @@ export default function ProjectDetail() {
 
           <div className="add-buttons" style={{ marginTop: "14px" }}>
             <button type="button" className="btn-secondary" onClick={() => add("human")}>
-              + Add Human Annotator
+              + Add Human Annotator (e.g. 3rd Human)
             </button>
-            {type !== "human_vs_human" && (
-              <button type="button" className="btn-secondary" onClick={() => add("model")}>
-                + Add Model
-              </button>
-            )}
           </div>
 
           <div className="submit-action-bar">
             <button className="btn-primary full-width" disabled={busy}>
-              {busy ? "Creating…" : "Create Task & Execute Evaluation"}
+              {busy ? "Evaluating annotators…" : "🎯 Compare Humans Against Ground Truth"}
             </button>
           </div>
         </form>
@@ -568,7 +588,8 @@ function initialRows(t: Pipeline): Row[] {
   return [{ key: uid(), kind: "model", existingId: null, name: "Model 1", files: [] }, { key: uid(), kind: "human", existingId: null, name: "Ground Truth Rater", files: [] }];
 }
 
-function initialCR(): CR[] {
+function initialCR(t: Pipeline = "model_vs_model"): CR[] {
+  if (t === "model_vs_human") return [{ key: uid(), existingId: -1, name: "", file: null }];
   return [{ key: uid(), existingId: -1, name: "", file: null }, { key: uid(), existingId: -1, name: "", file: null }];
 }
 

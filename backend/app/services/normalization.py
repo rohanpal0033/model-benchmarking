@@ -100,6 +100,6 @@ def normalize_json(data: Any) -> list[dict]:
 
 
 def load_and_normalize(path: str | Path) -> list[dict]:
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    from app.services.mvm_benchmark import load_json_robust
+    data = load_json_robust(path)
     return normalize_json(data)
