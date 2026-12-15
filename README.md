@@ -70,12 +70,10 @@ docker exec benchmarking-api python -c "from runner.benchmark_runner import _res
    - **FastAPI Swagger Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
 2. **Sign Up / Log In:** Click **Create an account** on the login screen and sign in.
 3. **Create a Project:** Click **+ New project**, name your project, and open it.
-4. **Configure & Run Model vs Model:**
-   - Leave **Benchmark Test Set** on **`+ Upload New Frozen Test Dataset`** (leave **Clips to Evaluate** blank to evaluate all clips in the ZIP).
-   - Upload your clips `.zip` under **1. Upload Benchmark Video Clips**.
-   - Upload your Ground Truth `.json` files (or `.zip`) under **2. Upload Ground Truth Annotations**.
-   - Under **Candidate Models to Compare**, choose **`+ Upload new candidate model`** for 2 or more models, name them, and upload the `.pth` / `.pt` checkpoints.
-   - Click **Run Benchmark & Rank Candidate Models**.
+4. **Configure & Run a Benchmark (3 Modes):**
+   - **Model vs Model:** Leave **Benchmark Test Set** on **`+ Upload New Frozen Test Dataset`** (leave **Clips to Evaluate** blank to evaluate all clips), upload your clips `.zip` and Ground Truth `.json`/`.zip`, upload 2+ `.pth` checkpoints, and click **Run Benchmark & Rank Candidate Models**.
+   - **Model vs Human:** Upload clips `.zip` + Human-annotated Ground Truth `.json`/`.zip`, select/upload your `.pth` checkpoint, and run inference against the human baseline.
+   - **Human vs Human:** Upload Ground Truth `.json`/`.zip` plus the `.json`/`.zip` annotations from 2–3+ human annotators on the same clips to rank annotator accuracy and inspect event/ball mistakes.
 5. **View & Download Results:** Watch live per-clip progress (`docker compose logs -f api` also streams runner logs), then download the **PDF**, **Excel (`.xlsx`)**, and **CSV** reports when `completed`.
 
 *(Large binary `.pth` checkpoints and `.mp4`/`.zip` clip archives are excluded from Git via `.gitignore` and uploaded through the Web UI or placed in a local folder for CLI mode.)*
@@ -133,12 +131,16 @@ Outputs are saved to `gpu_benchmark_results/benchmark_report.pdf`, `benchmark_re
 
 1. **Model-vs-Model Benchmark:**
    - Compares 2 or more candidate model checkpoints (`.pth`) against a frozen Ground Truth dataset.
-   - Evaluates frame-indexed ball tracking accuracy: Precision, Recall, F1, and Mean Center Error (px).
+   - Evaluates frame-indexed ball tracking accuracy: Precision, Recall, F1, Mean Center Error (px), and **Ball Center (`<=5 px`) vs Edge (`5–15 px`) vs Outside (`>15 px`)** placement.
    - Evaluates cricket temporal events: **Release**, **Pitching**, and **Impact** within ±1, ±2, and ±5 frame thresholds.
-   - Generates a **4-page executive PDF benchmark report** + Excel + CSV exports.
+   - Generates an **executive PDF benchmark report** + Excel + CSV exports.
    - Checks an automated **Production Quality Gate (e.g. 80%)** and designates the winner for the Prediction API.
-2. **Resilient Execution:**
-   - **Smart Resume:** Completed clip predictions are preserved; interrupted runs resume without repeating completed clips.
+2. **Model-vs-Human Benchmark:**
+   - Runs a `.pth` checkpoint on uploaded video clips and evaluates predictions directly against Human-annotated Ground Truth JSONs (Ball Center/Edge/Outside, Precision/Recall/F1, and Release/Pitching/Impact frame mistakes) with live progress and PDF/Excel/CSV export.
+3. **Human-vs-Human Accuracy Audit:**
+   - Evaluates 2, 3, or more human annotators against Ground Truth on the same clips, ranks annotators from `#1` most accurate downward, highlights exact frame mistakes vs majority consensus on Release/Pitching/Impact, and flags ball clicks placed on the **edge** or **outside** the ball, with full PDF/Excel/CSV export.
+4. **Resilient Execution:**
+   - **Smart Resume:** Completed clip predictions are preserved; interrupted runs resume without repeating completed clips, and tasks interrupted by a server restart automatically surface the **Retry / Resume Benchmark** button.
    - **Chunked Memory Streaming:** Model spatial passes process small frame chunks and immediately offload heatmaps to CPU RAM to prevent GPU out-of-memory crashes.
    - **Streaming Uploads:** Benchmark ZIP uploads stream to disk in 4 MB chunks and automatically remove the temporary `.zip` after extraction.
 
