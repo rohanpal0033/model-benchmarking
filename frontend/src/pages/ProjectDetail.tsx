@@ -137,37 +137,55 @@ export default function ProjectDetail() {
     setBusy(true);
     setMsg("");
     try {
-      let did: number;
       if (datasetChoice === "new") {
         if (!zip) throw Error("Upload the benchmark clips ZIP");
         if (!groundTruthFiles.length) throw Error("Upload Human Ground Truth JSON files (or Ground Truth ZIP) before running the benchmark");
+      } else if (!Number(datasetChoice)) {
+        throw Error("Select a Frozen Benchmark Dataset");
+      }
+
+      const minModels = type === "model_vs_human" ? 1 : 2;
+      if (cr.length < minModels) {
+        throw Error(type === "model_vs_human" ? "Add at least 1 model checkpoint" : "Add at least 2 models");
+      }
+      for (const r of cr) {
+        const libModel = r.existingId && r.existingId > 0 ? models.find(m => m.id === r.existingId) : null;
+        if (r.existingId === -1) {
+          throw Error("Select '+ Upload new candidate model' or pick an existing model from the library");
+        }
+        if (!r.existingId && !r.file) {
+          throw Error("Select a .pth / .pt file for each new model");
+        }
+        if (libModel && !libModel.has_checkpoint && !r.file) {
+          throw Error(`Upload a .pth / .pt checkpoint for ${libModel.name}`);
+        }
+        if (!r.existingId && !r.name.trim() && !r.file) {
+          throw Error("Enter a model name");
+        }
+      }
+
+      let did: number;
+      if (datasetChoice === "new") {
         const effectiveLimit = typeof limit === "number" && limit > 0 ? limit : undefined;
         const autoName = effectiveLimit ? `Frozen Benchmark — ${effectiveLimit} clips` : "Frozen Benchmark — All clips";
-        const d = await api.uploadBenchmarkDataset(pid, zip, groundTruthFiles, benchName.trim() || autoName, effectiveLimit);
+        const d = await api.uploadBenchmarkDataset(pid, zip!, groundTruthFiles, benchName.trim() || autoName, effectiveLimit);
         did = d.id;
         setDs(v => [d, ...v]);
       } else {
         did = Number(datasetChoice);
-        if (!did) throw Error("Select a Frozen Benchmark Dataset");
       }
-      const minModels = type === "model_vs_human" ? 1 : 2;
-      if (cr.length < minModels || cr.some(x => !x.file && !(models.find(m => m.id === x.existingId)?.has_checkpoint))) {
-        throw Error(
-          type === "model_vs_human"
-            ? "Select or upload a .pth checkpoint to run against Human Ground Truth"
-            : "Add at least 2 models and provide a checkpoint for each"
-        );
-      }
+
       const ps: any[] = [], files: File[] = [], ids: number[] = [];
       for (const r of cr) {
         let id = r.existingId;
+        const resolvedName = r.name.trim() || (r.file ? r.file.name.replace(/\.(pth|pt)$/i, "") : "");
         if (!id || id < 0) {
-          if (!r.name.trim()) throw Error("Enter a model name");
-          const x = await api.createModel(pid, r.name.trim());
+          if (!resolvedName) throw Error("Enter a model name");
+          const x = await api.createModel(pid, resolvedName);
           id = x.id;
           setModels(v => [x, ...v]);
         }
-        ps.push({ participant_type: "model", participant_id: id, display_name: r.name });
+        ps.push({ participant_type: "model", participant_id: id, display_name: resolvedName });
         if (r.file) {
           ids.push(id);
           files.push(r.file);
@@ -442,23 +460,46 @@ export default function ProjectDetail() {
                         className="clean-input"
                         value={r.name}
                         onChange={e => upCr(r.key, { name: e.target.value })}
-                        placeholder="e.g. YOLOv11_fine_tuned"
+                        placeholder="e.g. TrackNet_v9"
                       />
                       <label className="field-label" style={{ marginTop: "8px" }}>Model Weights (.pth / .pt)</label>
                       <input
                         type="file"
                         accept=".pth,.pt"
                         disabled={busy}
-                        onChange={e => upCr(r.key, { file: e.target.files?.[0] || null })}
+                        onChange={e => {
+                          const f = e.target.files?.[0] || null;
+                          upCr(r.key, {
+                            file: f,
+                            name: r.name.trim() ? r.name : (f ? f.name.replace(/\.(pth|pt)$/i, "") : ""),
+                          });
+                        }}
                       />
                     </div>
                   )}
 
-                  {r.existingId !== null && r.existingId > 0 && (
-                    <div className="status-ready-pill">
-                      ✓ Model weights ready from library
-                    </div>
-                  )}
+                  {r.existingId !== null && r.existingId > 0 && (() => {
+                    const selectedModel = models.find(m => m.id === r.existingId);
+                    const hasCp = Boolean(selectedModel?.has_checkpoint);
+                    return (
+                      <div style={{ marginTop: "10px" }}>
+                        {hasCp && (
+                          <div className="status-ready-pill">
+                            ✓ Model weights ready from library
+                          </div>
+                        )}
+                        <label className="field-label" style={{ marginTop: "8px" }}>
+                          {hasCp ? "Or upload new .pth / .pt weights (optional)" : "Upload Model Weights (.pth / .pt)"}
+                        </label>
+                        <input
+                          type="file"
+                          accept=".pth,.pt"
+                          disabled={busy}
+                          onChange={e => upCr(r.key, { file: e.target.files?.[0] || null })}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -589,7 +630,7 @@ function initialRows(t: Pipeline): Row[] {
 }
 
 function initialCR(t: Pipeline = "model_vs_model"): CR[] {
-  if (t === "model_vs_human") return [{ key: uid(), existingId: -1, name: "", file: null }];
+  if (t === "model_vs_human") return [{ key: uid(), existingId: null, name: "", file: null }];
   return [{ key: uid(), existingId: -1, name: "", file: null }, { key: uid(), existingId: -1, name: "", file: null }];
 }
 

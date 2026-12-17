@@ -204,7 +204,7 @@ async def upload_checkpoints_batch(
     """Upload one .pth checkpoint per model for checkpoint-only Model-vs-Model tasks."""
     from app.models.model_checkpoint import ModelCheckpoint
     from app.services.checkpoints import inspect_checkpoint
-    import hashlib
+    import shutil
 
     get_owned_project(project_id, user, db)
     try:
@@ -214,23 +214,21 @@ async def upload_checkpoints_batch(
     if len(files) != len(ids):
         raise HTTPException(status_code=400, detail="Provide exactly one .pth file for each model")
 
-    max_bytes = settings.max_upload_size_mb * 1024 * 1024
     checkpoint_dir = Path(settings.storage_dir) / str(project_id) / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     uploaded = []
 
     for file, model_id in zip(files, ids):
         model = db.get(ModelRegistry, model_id)
-        if not model or model.project_id != project_id:
-            raise HTTPException(status_code=400, detail=f"Model {model_id} does not belong to this project")
+        if not model or model.project.user_id != user.id:
+            raise HTTPException(status_code=400, detail=f"Model {model_id} does not belong to your account")
         if not file.filename or Path(file.filename).suffix.lower() not in {".pth", ".pt"}:
             raise HTTPException(status_code=400, detail=f"{file.filename or 'File'} must be a .pth or .pt checkpoint")
-        data = await file.read()
-        # Uncapped checkpoint size
-        pass
         target = checkpoint_dir / f"{uuid4().hex}_{Path(file.filename).name}"
-        target.write_bytes(data)
         try:
+            with target.open("wb") as out_file:
+                shutil.copyfileobj(file.file, out_file, length=4 * 1024 * 1024)
+            file_size = target.stat().st_size
             metadata = inspect_checkpoint(target)
         except Exception as exc:
             target.unlink(missing_ok=True)
@@ -241,11 +239,11 @@ async def upload_checkpoints_batch(
             Path(old.file_path).unlink(missing_ok=True)
             old.file_name = file.filename
             old.file_path = str(target)
-            old.file_size = len(data)
+            old.file_size = file_size
             old.sha256 = metadata["sha256"]
             old.metadata_json = metadata
         else:
-            db.add(ModelCheckpoint(project_id=project_id, model_id=model_id, file_name=file.filename, file_path=str(target), file_size=len(data), sha256=metadata["sha256"], metadata_json=metadata))
+            db.add(ModelCheckpoint(project_id=model.project_id, model_id=model_id, file_name=file.filename, file_path=str(target), file_size=file_size, sha256=metadata["sha256"], metadata_json=metadata))
         uploaded.append({"model_id": model_id, "model_name": model.name, "file_name": file.filename, "metadata": metadata})
 
     db.commit()

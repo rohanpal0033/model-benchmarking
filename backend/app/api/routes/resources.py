@@ -52,7 +52,7 @@ def list_annotators(project_id: int, user: User = Depends(get_current_user), db:
 def create_model(project_id: int, payload: ModelCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     get_owned_project(project_id, user, db)
 
-    existing = db.scalars(select(ModelRegistry).join(Project).where(Project.user_id == user.id, ModelRegistry.name == payload.name)).first()
+    existing = db.scalars(select(ModelRegistry).where(ModelRegistry.project_id == project_id, ModelRegistry.name == payload.name)).first()
     if existing:
         raise HTTPException(status_code=400, detail="A model with this name already exists in this project.")
     obj = ModelRegistry(project_id=project_id, **payload.model_dump())
